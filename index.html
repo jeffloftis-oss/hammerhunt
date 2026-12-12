@@ -10,3 +10,5 @@ function render(){let count=0;const q=search.value.trim().toLowerCase();for(cons
 for(const c of ['All categories','Automotive','Tools','Trucking','Electronics','Home & Garden','Shopping tips']){const b=document.createElement('button');b.textContent=c;b.onclick=()=>{category=c;render();document.getElementById('products').scrollIntoView();};nav.append(b);}search.addEventListener('input',render);document.getElementById('reset').onclick=()=>{category='All categories';search.value='';render();};render();
 </script></body></html>
 <!-- Version 0.5 preview build -->
+
+<!-- Trigger Version 0.5 preview deployment -->
