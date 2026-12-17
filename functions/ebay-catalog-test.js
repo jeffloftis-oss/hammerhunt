@@ -4,7 +4,7 @@ if(request.method==='GET')return new Response('<!doctype html><meta charset="utf
 const reply=(data,status=200)=>Response.json(data,{status,headers});
 if(request.method!=='POST')return reply({error:'Method not allowed'},405);
 if(!env.EBAY_TEST_KEY||!env.EBAY_ACCOUNT_SID||!env.EBAY_AUTH_TOKEN)return reply({error:'Missing server configuration'},503);
-if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Forbidden'},403);
+const origin=request.headers.get('Origin');if(origin&&origin!=='null'&&origin!==new URL(request.url).origin)return reply({error:'Forbidden'},403);if(request.headers.get('Sec-Fetch-Site')==='cross-site')return reply({error:'Forbidden'},403);
 let key;try{key=(await request.formData()).get('key')}catch{return reply({error:'Invalid request'},400)}
 const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
 const a=await digest(String(key)),b=await digest(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Unauthorized'},401);
