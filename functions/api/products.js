@@ -7,15 +7,16 @@ async function getToken(env){
 export async function onRequestPost({request,env}) {
  const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
  if(request.headers.get('Sec-Fetch-Site')==='cross-site')return reply({error:'Forbidden'},403);
- if(!env.EBAY_TEST_KEY||!env.EBAY_CLIENT_ID||!env.EBAY_CLIENT_SECRET)return reply({error:'Preview credentials are not configured.'},503);
+ const publicStore=env.PUBLIC_STORE==='true'; const rateSecret=publicStore?env.RATE_LIMIT_SECRET:env.EBAY_TEST_KEY;
+ if(!rateSecret||(publicStore&&rateSecret.length<32)||!env.EBAY_CLIENT_ID||!env.EBAY_CLIENT_SECRET)return reply({error:'Preview credentials are not configured.'},503);
  let stage='request';try {
- if(!request.headers.get('Content-Type')?.startsWith('application/json'))return reply({error:'Invalid request format.'},415);const raw=await request.text();if(raw.length>4096)return reply({error:'Request too large.'},413);const body=JSON.parse(raw);const key=String(body.key||'');const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));const a=await hash(key),b=await hash(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Incorrect preview password.'},401);
+ if(!request.headers.get('Content-Type')?.startsWith('application/json'))return reply({error:'Invalid request format.'},415);const raw=await request.text();if(raw.length>4096)return reply({error:'Request too large.'},413);const body=JSON.parse(raw);if(!publicStore){const key=String(body.key||'');const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));const a=await hash(key),b=await hash(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Incorrect preview password.'},401);}
  const q=String(body.q||'').trim();if(!q||q.length>100)return reply({error:'Enter a search of 1–100 characters.'},400);
  stage='limits';
  if(!env.API_LIMITS)return reply({error:'Usage protection temporarily unavailable.'},503);
- const now=Date.now(),minute=Math.floor(now/60000),day=Math.floor(now/86400000);
+ const now=Date.now(),minute=Math.floor(now/60000);
  const ip=request.headers.get('CF-Connecting-IP')||'unknown';
- const digest=await crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',new TextEncoder().encode(env.EBAY_TEST_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']),new TextEncoder().encode(ip+':'+minute));
+ const digest=await crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',new TextEncoder().encode(rateSecret),{name:'HMAC',hash:'SHA-256'},false,['sign']),new TextEncoder().encode(ip+':'+minute));
  const visitor='v:'+minute+':'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
  const reserve=async(k,n,max,expires)=>env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+excluded.count WHERE count+excluded.count<=? RETURNING count').bind(k,n,expires,max).first();
  if(!await reserve(visitor,1,20,(minute+1)*60000))return reply({error:'Too many searches. Please wait a minute.'},429);
