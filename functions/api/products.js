@@ -11,6 +11,16 @@ export async function onRequestPost({request,env}) {
  let stage='request';try {
  if(!request.headers.get('Content-Type')?.startsWith('application/json'))return reply({error:'Invalid request format.'},415);const raw=await request.text();if(raw.length>4096)return reply({error:'Request too large.'},413);const body=JSON.parse(raw);const key=String(body.key||'');const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));const a=await hash(key),b=await hash(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Incorrect preview password.'},401);
  const q=String(body.q||'').trim();if(!q||q.length>100)return reply({error:'Enter a search of 1–100 characters.'},400);
+ stage='limits';
+ if(!env.API_LIMITS)return reply({error:'Usage protection temporarily unavailable.'},503);
+ const now=Date.now(),minute=Math.floor(now/60000),day=Math.floor(now/86400000);
+ const ip=request.headers.get('CF-Connecting-IP')||'unknown';
+ const digest=await crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',new TextEncoder().encode(env.EBAY_TEST_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']),new TextEncoder().encode(ip+':'+minute));
+ const visitor='v:'+minute+':'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+ const reserve=async(k,n,max,expires)=>env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+excluded.count WHERE count+excluded.count<=? RETURNING count').bind(k,n,expires,max).first();
+ if(!await reserve(visitor,1,20,(minute+1)*60000))return reply({error:'Too many searches. Please wait a minute.'},429);
+ if(!await reserve('day:'+day,q==='__featured__'?4:1,4500,(day+1)*86400000))return reply({error:'Daily product search limit reached. Please return tomorrow.'},429);
+ await env.API_LIMITS.prepare('DELETE FROM limits WHERE expires < ?').bind(now).run();
  stage='oauth';const t=await getToken(env);const page=Math.max(0,Math.min(4,Math.floor(Number(body.page)||0)));const terms=q==='__featured__'?['cordless power tools','automotive diagnostic scanner','dash camera','garden tools']: [q];const safe=(s,domains)=>{try{const u=new URL(s);return u.protocol==='https:'&&domains.some(d=>u.hostname===d||u.hostname.endsWith('.'+d))?u.href:null}catch{return null}};const batches=await Promise.all(terms.map(async term=>{const params=new URLSearchParams({q:term==='__budget__'?'tools accessories':term,limit:terms.length>1?'6':'24',offset:String(page*(terms.length>1?6:24)),filter:'buyingOptions:{FIXED_PRICE}'+(term==='__budget__'?',price:[0..50],priceCurrency:USD':'')});
  stage='browse';const res=await fetch('https://api.ebay.com/buy/browse/v1/item_summary/search?'+params,{redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+t.access_token,'X-EBAY-C-MARKETPLACE-ID':'EBAY_US','X-EBAY-C-ENDUSERCTX':'affiliateCampaignId=5339284542',Accept:'application/json'}});
  if(res.status===401)auth=null;if(res.status===429)throw Error('rate_limit');if(!res.ok)throw Error('Retailer search unavailable');
