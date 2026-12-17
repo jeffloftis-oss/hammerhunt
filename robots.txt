@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /api/
+Disallow: /ebay-browse-test
+
+Sitemap: https://hammerhunt.com/sitemap.xml
