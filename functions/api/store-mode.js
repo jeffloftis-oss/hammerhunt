@@ -1,0 +1,1 @@
+export function onRequestGet({env}){return Response.json({publicStore:env.PUBLIC_STORE==='true'&&!!env.RATE_LIMIT_SECRET&&env.RATE_LIMIT_SECRET.length>=32&&!!env.API_LIMITS&&!!env.EBAY_CLIENT_ID&&!!env.EBAY_CLIENT_SECRET},{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
