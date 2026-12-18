@@ -17,14 +17,14 @@ export async function onRequestPost({request,env}) {
  if(d.errors?.length||!Array.isArray(result?.resultList)||result.totalCount==null||!Number.isSafeInteger(Number(result.totalCount))||Number(result.totalCount)!==result.resultList.length||result.resultList.some(x=>String(x.advertiserId)!=='5357356'))return reply({error:'CJ catalog query rejected'},502);
  const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}};
  const money=p=>p?.currency==='USD'&&/^\d+(?:\.\d{1,2})?$/.test(String(p.amount))&&Number(p.amount)>0?Number(p.amount):null;
- const items=[];
- for(const x of result.resultList){if(String(x.advertiserId)!=='5357356'||x.isDeleted===true||String(x.availability).toLowerCase().replace(/_/g,' ')!=='in stock')continue;
+ const items=[],excluded={deleted:0,notInStock:0,invalidImage:0,invalidAffiliateUrl:0,invalidPrice:0,invalidTitle:0};
+ for(const x of result.resultList){if(x.isDeleted===true){excluded.deleted++;continue} if(String(x.availability).toLowerCase().replace(/_/g,' ')!=='in stock'){excluded.notInStock++;continue}
  const image=https(x.imageLink),url=https(x.linkCode?.clickUrl),price=money(x.price),sale=money(x.salePrice);
- if(!image||!url||price===null||typeof x.title!=='string')continue;
+ if(!image){excluded.invalidImage++;continue} if(!url){excluded.invalidAffiliateUrl++;continue} if(price===null){excluded.invalidPrice++;continue} if(typeof x.title!=='string'){excluded.invalidTitle++;continue}
  const now=Date.now(),start=x.salePriceEffectiveDateStart,end=x.salePriceEffectiveDateEnd;
  const active=(!start||Date.parse(start)<=now)&&(!end||Date.parse(end)>now);
  items.push({title:x.title.slice(0,350),description:String(x.description||'').slice(0,1000),image,url,price,salePrice:active&&sale!==null&&sale<price?sale:null,usa:x.shipsFromCountry==='US'});
  }
- return reply({items,totalCount:result.totalCount,received:result.resultList.length,completeCount:true,loadedAt:Date.now()});
+ return reply({items,totalCount:result.totalCount,received:result.resultList.length,completeCount:true,eligibleProducts:items.length,excluded,loadedAt:Date.now()});
  }catch{return reply({error:'Private catalog unavailable'},502)}
 }
