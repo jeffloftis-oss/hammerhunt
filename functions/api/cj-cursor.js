@@ -7,7 +7,7 @@ export async function onRequestPost({request,env}) {
  const body=JSON.parse(raw);
  const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const a=await hash(String(body.key||'')),b=await hash(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Incorrect preview password'},401);
- const retailers=Object.freeze({'5357356':{name:'Rexing'}});
+ const retailers=Object.freeze({'5357356':{name:'Rexing'},'4297609':{name:'Click & Grow'}});
  const id=String(body.retailerId||'');
  if(!Object.hasOwn(retailers,id))return reply({error:'Retailer not enabled'},403);
  const hour=Math.floor(Date.now()/3600000);
@@ -27,6 +27,6 @@ export async function onRequestPost({request,env}) {
  pages.push({page:i+1,received:p.resultList.length,duplicates:repeated,hasNextPage:!!token});
  if(!token)break;if(typeof token!=='string'||token.length>8192||tokens.has(token))return reply({error:'Invalid or repeated page token',pages},502);tokens.add(token);
  }
- return reply({test:'CJ cursor pagination',totalProducts:total,received,uniqueProducts:seen.size,duplicates,changedTotal,hasNextPage:!!token,complete:!token&&received===total&&seen.size===total&&!changedTotal,pages});
+ return reply({test:'CJ cursor pagination',advertiserId:id,advertiser:retailers[id].name,totalProducts:total,received,uniqueProducts:seen.size,duplicates,changedTotal,hasNextPage:!!token,complete:!token&&received===total&&seen.size===total&&!changedTotal,pages});
  }catch{return reply({error:'Private cursor test unavailable'},502)}
 }
