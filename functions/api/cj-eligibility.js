@@ -11,13 +11,15 @@ export async function onRequestPost({request,env}) {
  const hour=Math.floor(Date.now()/3600000);
  const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<10 RETURNING count').bind('cj-catalog:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
- const query='{ shoppingProducts(companyId:"8159385",partnerIds:["'+id+'"],limit:250,currency:"USD") { count totalCount resultList { advertiserId id title description imageLink price { amount currency } salePrice { amount currency } salePriceEffectiveDateStart salePriceEffectiveDateEnd availability isDeleted shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
+ const query='{ shoppingProducts(companyId:"8159385",partnerIds:["'+id+'"],limit:250,currency:"USD") { count totalCount resultList { advertiserId id title description link imageLink price { amount currency } salePrice { amount currency } salePriceEffectiveDateStart salePriceEffectiveDateEnd availability isDeleted shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
  const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
  if(!res.ok)return reply({error:'CJ catalog unavailable',upstreamStatus:res.status},502);
  const d=await res.json(),result=d.data?.shoppingProducts;
  if(d.errors?.length||!Array.isArray(result?.resultList)||result.totalCount==null||!Number.isSafeInteger(Number(result.totalCount))||Number(result.totalCount)!==result.resultList.length||result.resultList.some(x=>String(x.advertiserId)!==id))return reply({error:'CJ catalog query rejected'},502);
  const linkDiagnostic=result.resultList.slice(0,5).map(x=>{const v=x.linkCode?.clickUrl;let protocol=null,host=null,parseable=false,credentials=false;try{const u=new URL(v);protocol=u.protocol;host=u.hostname;parseable=true;credentials=!!(u.username||u.password)}catch{}return {id:String(x.id),linkCodePresent:x.linkCode!=null,clickUrlType:typeof v,clickUrlNull:v==null,clickUrlLength:typeof v==="string"?v.length:0,protocol,host,parseable,credentials}});
  const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}};
+ const destinationAudit={present:0,validClickAndGrow:0,missing:0,invalidOrOtherHost:0,samples:[]};
+ if(id==='4297609')for(const x of result.resultList){if(!x.link){destinationAudit.missing++;continue}destinationAudit.present++;try{const u=new URL(x.link);if(u.protocol!=='https:'||u.username||u.password||u.port||!['www.clickandgrow.com','clickandgrow.com'].includes(u.hostname)||!u.pathname.startsWith('/products/'))throw Error();destinationAudit.validClickAndGrow++;if(destinationAudit.samples.length<5)destinationAudit.samples.push({id:String(x.id),host:u.hostname,path:u.pathname,variantMatchesId:u.searchParams.get('variant')===String(x.id)});}catch{destinationAudit.invalidOrOtherHost++;}}
  const money=p=>p?.currency==='USD'&&/^\d+(?:\.\d{1,2})?$/.test(String(p.amount))&&Number(p.amount)>0?Number(p.amount):null;
  const seen=new Set(),items=[],excluded={duplicate:0,deleted:0,notInStock:0,invalidImage:0,invalidAffiliateUrl:0,invalidPrice:0,invalidTitle:0};
  for(const x of result.resultList){if(x.id==null||String(x.id)==="")return reply({error:"Missing product identity"},502);if(seen.has(String(x.id))){excluded.duplicate++;continue}seen.add(String(x.id));if(x.isDeleted===true){excluded.deleted++;continue} if(String(x.availability).toLowerCase().replace(/_/g,' ')!=='in stock'){excluded.notInStock++;continue}
@@ -27,6 +29,6 @@ export async function onRequestPost({request,env}) {
  const active=(!start||Date.parse(start)<=now)&&(!end||Date.parse(end)>now);
  items.push({title:x.title.slice(0,350),description:String(x.description||'').slice(0,1000),image,url,price,salePrice:active&&sale!==null&&sale<price?sale:null,usa:x.shipsFromCountry==='US'});
  }
- return reply({linkDiagnostic,advertiserId:id,advertiser:retailers[id],missingDescription:items.filter(x=>!x.description.trim()).length,shipsFromUS:items.filter(x=>x.usa).length,uniqueProducts:seen.size,totalCount:result.totalCount,received:result.resultList.length,completeCount:true,eligibleProducts:items.length,excluded,loadedAt:Date.now()});
+ return reply({destinationAudit,linkDiagnostic,advertiserId:id,advertiser:retailers[id],missingDescription:items.filter(x=>!x.description.trim()).length,shipsFromUS:items.filter(x=>x.usa).length,uniqueProducts:seen.size,totalCount:result.totalCount,received:result.resultList.length,completeCount:true,eligibleProducts:items.length,excluded,loadedAt:Date.now()});
  }catch{return reply({error:'Private catalog unavailable'},502)}
 }
