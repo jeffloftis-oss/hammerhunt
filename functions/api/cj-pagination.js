@@ -26,6 +26,13 @@ export async function onRequestPost({request,env}) {
  pages.push({offset,received:n,duplicates:repeated,total});
  offset+=n;if(!n||offset>=total)break;
  }
- return reply({test:'CJ pagination',retailer:retailers[id].name,pageSize:limit,pages,totalProducts:total,received:offset,uniqueProducts:seen.size,duplicates,missingIds,changedTotal,complete:offset===total&&seen.size===total&&!duplicates&&!missingIds&&!changedTotal,nextOffset:offset<total?offset:null});
+ const baselineQuery='{ shoppingProducts(companyId:"8159385",partnerIds:["'+id+'"],limit:250,offset:0,currency:"USD") { count totalCount resultList { id advertiserId } } }';
+ const baselineRes=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:baselineQuery});
+ if(!baselineRes.ok)return reply({error:'Baseline request failed',upstreamStatus:baselineRes.status,pages},502);
+ const bd=await baselineRes.json(),bp=bd.data?.shoppingProducts;
+ if(bd.errors?.length||!Array.isArray(bp?.resultList)||bp.resultList.some(x=>String(x.advertiserId)!==id||x.id==null||String(x.id)===''))return reply({error:'Invalid baseline response',pages},502);
+ const baseline=new Set(bp.resultList.map(x=>String(x.id)));
+ const comparison={baselineReceived:bp.resultList.length,baselineTotal:bp.totalCount,baselineUnique:baseline.size,baselineDuplicates:bp.resultList.length-baseline.size,baselineComplete:bp.resultList.length===Number(bp.totalCount),missingFromPages:[...baseline].filter(k=>!seen.has(k)).length,extraInPages:[...seen].filter(k=>!baseline.has(k)).length};
+ return reply({comparison,test:'CJ pagination comparison',retailer:retailers[id].name,pageSize:limit,pages,totalProducts:total,received:offset,uniqueProducts:seen.size,duplicates,missingIds,changedTotal,complete:offset===total&&seen.size===total&&!duplicates&&!missingIds&&!changedTotal,nextOffset:offset<total?offset:null});
  }catch{return reply({error:'Private pagination test unavailable'},502)}
 }
