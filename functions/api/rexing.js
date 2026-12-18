@@ -14,9 +14,9 @@ export async function onRequestPost({request,env}) {
  for(let i=0;i<5;i++){
  const query='{ products(companyId:"8159385",partnerIds:["5357356"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title description imageLink price { amount currency } salePrice { amount currency } salePriceEffectiveDateStart salePriceEffectiveDateEnd availability isDeleted shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
  const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
- if(!res.ok)return reply({error:'CJ catalog unavailable (HTTP '+res.status+', page '+(i+1)+')',upstreamStatus:res.status},502);
+ if(!res.ok){let details='';try{const err=await res.json();details=(err.errors||[]).map(e=>String(e.message||'').replace(/https?:\/\/\S+/g,'[URL]').replace(/Bearer\s+\S+/gi,'[redacted]').slice(0,200)).slice(0,4).join('; ')}catch{}return reply({error:'CJ HTTP '+res.status+' page '+(i+1)+(details?' — '+details:''),upstreamStatus:res.status},502);}
  const d=await res.json(),p=d.data?.products;
- if(d.errors?.length||!Array.isArray(p?.resultList)||p.totalCount==null||!Number.isSafeInteger(Number(p.totalCount))||Number(p.totalCount)<0||!Object.hasOwn(p,'nextPage'))return reply({error:'CJ cursor catalog query rejected on page '+(i+1)},502);
+ if(d.errors?.length||!Array.isArray(p?.resultList)||p.totalCount==null||!Number.isSafeInteger(Number(p.totalCount))||Number(p.totalCount)<0||!Object.hasOwn(p,'nextPage'))return reply({error:'CJ cursor catalog query rejected on page '+(i+1)+(d.errors?.length?' — '+d.errors.map(e=>String(e.message||'').replace(/https?:\/\/\S+/g,'[URL]').replace(/Bearer\s+\S+/gi,'[redacted]').slice(0,200)).slice(0,4).join('; '):'')},502);
  if(total!==null&&total!==Number(p.totalCount))return reply({error:'Catalog total changed; retry'},502);
  total=Number(p.totalCount);pages++;
  for(const x of p.resultList){if(String(x.advertiserId)!=='5357356'||x.id==null||!String(x.id)||seen.has(String(x.id)))return reply({error:'Unexpected or duplicate product identity'},502);seen.add(String(x.id));rows.push(x)}
