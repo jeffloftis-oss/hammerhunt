@@ -11,8 +11,8 @@ export async function onRequestPost({request,env}) {
  const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<5 RETURNING count').bind('cj-test:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
  const query='{ shoppingProducts(companyId:"7856022",partnerIds:["5357356"],limit:5,currency:"USD") { count totalCount resultList { advertiserId advertiserName title imageLink price { amount currency } salePrice { amount currency } availability shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
- const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query})});
- if(!res.ok)return reply({upstreamStatus:res.status,error:'CJ request failed'},502);
+ const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN,'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
+ if(!res.ok){const ct=res.headers.get('content-type')||'';const msg=(await res.text()).slice(0,8192);return reply({upstreamStatus:res.status,error:'CJ request failed',requestFormat:'CJ documented raw query',responseType:ct.includes('json')?'JSON':ct.includes('html')?'HTML':'Other',accessDenied:/access denied|forbidden/i.test(msg),tokenMentioned:/invalid token|expired token|invalid credentials|unauthorized/i.test(msg),edgeChallenge:/cloudflare|akamai|captcha|request blocked/i.test(msg)},502);}
  const data=await res.json();
  if(data.errors?.length)return reply({upstreamStatus:res.status,error:'GraphQL query rejected',errorCount:data.errors.length},502);
  const result=data.data?.shoppingProducts;
