@@ -10,21 +10,30 @@ export async function onRequestPost({request,env}) {
  const hour=Math.floor(Date.now()/3600000);
  const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<10 RETURNING count').bind('cj-catalog:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
- const query='{ shoppingProducts(companyId:"8159385",partnerIds:["5357356"],limit:250,currency:"USD") { count totalCount resultList { advertiserId title description imageLink price { amount currency } salePrice { amount currency } salePriceEffectiveDateStart salePriceEffectiveDateEnd availability isDeleted shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
- const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
+ const seen=new Set(),tokens=new Set(),rows=[];let token=null,total=null,pages=0;
+ for(let i=0;i<5;i++){
+ const query='{ shoppingProducts(companyId:"8159385",partnerIds:["5357356"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title description imageLink price { amount currency } salePrice { amount currency } salePriceEffectiveDateStart salePriceEffectiveDateEnd availability isDeleted shipsFromCountry linkCode(pid:"101963419") { clickUrl } } } }';
+ const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
  if(!res.ok)return reply({error:'CJ catalog unavailable',upstreamStatus:res.status},502);
- const d=await res.json(),result=d.data?.shoppingProducts;
- if(d.errors?.length||!Array.isArray(result?.resultList))return reply({error:'CJ catalog query rejected'},502);
+ const d=await res.json(),p=d.data?.shoppingProducts;
+ if(d.errors?.length||!Array.isArray(p?.resultList)||p.totalCount==null||!Number.isSafeInteger(Number(p.totalCount))||Number(p.totalCount)<0||!Object.hasOwn(p,'nextPage'))return reply({error:'CJ cursor catalog query rejected'},502);
+ if(total!==null&&total!==Number(p.totalCount))return reply({error:'Catalog total changed; retry'},502);
+ total=Number(p.totalCount);pages++;
+ for(const x of p.resultList){if(String(x.advertiserId)!=='5357356'||x.id==null||!String(x.id)||seen.has(String(x.id)))return reply({error:'Unexpected or duplicate product identity'},502);seen.add(String(x.id));rows.push(x)}
+ token=p.nextPage||null;if(!token)break;
+ if(typeof token!=='string'||token.length>8192||tokens.has(token))return reply({error:'Invalid or repeated page token'},502);tokens.add(token);
+ }
+ if(token||rows.length!==total||seen.size!==total)return reply({error:'Incomplete catalog; no products returned',totalCount:total,received:rows.length,pages},502);
  const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}};
  const money=p=>p?.currency==='USD'&&/^\d+(?:\.\d{1,2})?$/.test(String(p.amount))&&Number(p.amount)>0?Number(p.amount):null;
  const items=[];
- for(const x of result.resultList){if(String(x.advertiserId)!=='5357356'||x.isDeleted===true||String(x.availability).toLowerCase().replace(/_/g,' ')!=='in stock')continue;
+ for(const x of rows){if(String(x.advertiserId)!=='5357356'||x.isDeleted===true||String(x.availability).toLowerCase().replace(/_/g,' ')!=='in stock')continue;
  const image=https(x.imageLink),url=https(x.linkCode?.clickUrl),price=money(x.price),sale=money(x.salePrice);
- if(!image||!url||price===null||typeof x.title!=='string')continue;
+ if(!image||!url||price===null||typeof x.title!=='string'||!x.title.trim())continue;
  const now=Date.now(),start=x.salePriceEffectiveDateStart,end=x.salePriceEffectiveDateEnd;
  const active=(!start||Date.parse(start)<=now)&&(!end||Date.parse(end)>now);
  items.push({title:x.title.slice(0,350),description:String(x.description||'').slice(0,1000),image,url,price,salePrice:active&&sale!==null&&sale<price?sale:null,usa:x.shipsFromCountry==='US'});
  }
- return reply({items,totalCount:result.totalCount,loadedAt:Date.now()});
+ return reply({items,totalCount:total,received:rows.length,uniqueProducts:seen.size,eligibleProducts:items.length,filteredProducts:rows.length-items.length,pages,complete:true,loadedAt:Date.now()});
  }catch{return reply({error:'Private catalog unavailable'},502)}
 }
