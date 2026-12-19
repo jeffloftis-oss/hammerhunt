@@ -17,7 +17,7 @@ export async function onRequestPost({request,env}) {
  for(let i=0;i<1;i++){
  const query='{ products(companyId:"8159385",partnerIds:["'+id+'"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title description link imageLink price { amount currency } availability isDeleted linkCode(pid:\"101963419\") { clickUrl } } } }';
  const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
- if(!res.ok)return reply({error:'CJ cursor request failed',upstreamStatus:res.status,pages},502);
+ if(!res.ok){let details=[];try{const e=await res.json();details=(Array.isArray(e.errors)?e.errors:[]).slice(0,10).map(x=>String(x.message||'').replace(/Bearer\s+\S+/gi,'[redacted]').split(env.CJ_ACCESS_TOKEN.trim()).join('[redacted]').slice(0,500));}catch{}return reply({error:'CJ cursor request failed',upstreamStatus:res.status,pages,details},502);}
  const d=await res.json(),p=d.data?.products;
  if(d.errors?.length||!Array.isArray(p?.resultList)||p.totalCount==null||!Number.isSafeInteger(Number(p.totalCount)))return reply({error:'Products query rejected',pages,details:(d.errors||[]).map(x=>String(x.message||'').slice(0,300)).slice(0,3)},502);
  if(p.resultList.some(x=>String(x.advertiserId)!==id||x.id==null||String(x.id)===''))return reply({error:'Unexpected product identity',pages},502);
