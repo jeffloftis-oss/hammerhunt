@@ -15,7 +15,7 @@ export async function onRequestPost({request,env}) {
  if(!reserved)return reply({error:'Test limit reached'},429);
  const metadata={title:0,description:0,image:0,destination:0,price:0,affiliate:0,inStock:0};const https=v=>{try{return new URL(v).protocol==='https:'}catch{return false}};const seen=new Set(),tokens=new Set(),pages=[];let token=null,total=null,received=0,duplicates=0,changedTotal=false;
  for(let i=0;i<1;i++){
- const query='{ products(companyId:"8159385",partnerIds:["'+id+'"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title description link imageLink price { amount currency } availability isDeleted linkCode(pid:\"101963419\") { clickUrl } } } }';
+ const query='{ products(companyId:"8159385",partnerIds:["'+id+'"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title } } }';
  const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
  if(!res.ok){let details=[];try{const e=await res.json();details=(Array.isArray(e.errors)?e.errors:[]).slice(0,10).map(x=>String(x.message||'').replace(/Bearer\s+\S+/gi,'[redacted]').split(env.CJ_ACCESS_TOKEN.trim()).join('[redacted]').slice(0,500));}catch{}return reply({error:'CJ cursor request failed',upstreamStatus:res.status,pages,details},502);}
  const d=await res.json(),p=d.data?.products;
@@ -27,6 +27,6 @@ export async function onRequestPost({request,env}) {
  pages.push({page:i+1,received:p.resultList.length,duplicates:repeated,hasNextPage:!!token});
  if(!token)break;if(typeof token!=='string'||token.length>8192||tokens.has(token))return reply({error:'Invalid or repeated page token',pages},502);tokens.add(token);
  }
- return reply({test:'CJ cursor full metadata probe',metadata,advertiserId:id,advertiser:retailers[id].name,totalProducts:total,received,uniqueProducts:seen.size,duplicates,changedTotal,hasNextPage:!!token,complete:!token&&received===total&&seen.size===total&&!changedTotal,pages});
+ return reply({test:'CJ cursor title-only probe',titlePresent:metadata.title,advertiserId:id,advertiser:retailers[id].name,totalProducts:total,received,uniqueProducts:seen.size,duplicates,changedTotal,hasNextPage:!!token,complete:!token&&received===total&&seen.size===total&&!changedTotal,pages});
  }catch{return reply({error:'Private cursor test unavailable'},502)}
 }
