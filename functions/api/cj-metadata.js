@@ -11,7 +11,7 @@ export async function onRequestPost({request,env}) {
  const id=String(body.retailerId||'');
  if(!Object.hasOwn(retailers,id))return reply({error:'Retailer not enabled'},403);
  const hour=Math.floor(Date.now()/3600000);
- const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<5 RETURNING count').bind('cj-metadata:'+hour,1,(hour+1)*3600000).first();
+ const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<20 RETURNING count').bind('cj-metadata:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
  const metadata={title:0,description:0,image:0,destination:0,price:0,affiliate:0,inStock:0};const https=v=>{try{return new URL(v).protocol==='https:'}catch{return false}};const seen=new Set(),tokens=new Set(),pages=[];let token=null,total=null,received=0,duplicates=0,changedTotal=false;
  for(let i=0;i<1;i++){
