@@ -11,22 +11,15 @@ export async function onRequestPost({request,env}) {
  const id=String(body.retailerId||'');
  if(!Object.hasOwn(retailers,id))return reply({error:'Retailer not enabled'},403);
  const hour=Math.floor(Date.now()/3600000);
- const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<20 RETURNING count').bind('cj-metadata:'+hour,1,(hour+1)*3600000).first();
+ const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<5 RETURNING count').bind('cj-field-probe:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
- const metadata={title:0,description:0,image:0,destination:0,price:0,affiliate:0,inStock:0};const https=v=>{try{return new URL(v).protocol==='https:'}catch{return false}};const seen=new Set(),tokens=new Set(),pages=[];let token=null,total=null,received=0,duplicates=0,changedTotal=false;
- for(let i=0;i<1;i++){
- const query='{ products(companyId:"8159385",partnerIds:["'+id+'"],limit:50,currency:"USD"'+(token?',page:'+JSON.stringify(token):'')+') { count totalCount nextPage resultList { id advertiserId title description link imageLink availability isDeleted } } }';
- const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
- if(!res.ok){let details=[];try{const e=await res.json();details=(Array.isArray(e.errors)?e.errors:[]).slice(0,10).map(x=>String(x.message||'').replace(/Bearer\s+\S+/gi,'[redacted]').split(env.CJ_ACCESS_TOKEN.trim()).join('[redacted]').slice(0,500));}catch{}return reply({error:'CJ cursor request failed',upstreamStatus:res.status,pages,details},502);}
- const d=await res.json(),p=d.data?.products;
- if(d.errors?.length||!Array.isArray(p?.resultList)||p.totalCount==null||!Number.isSafeInteger(Number(p.totalCount)))return reply({error:'Products query rejected',pages,details:(d.errors||[]).map(x=>String(x.message||'').slice(0,300)).slice(0,3)},502);
- if(p.resultList.some(x=>String(x.advertiserId)!==id||x.id==null||String(x.id)===''))return reply({error:'Unexpected product identity',pages},502);
- if(total!==null&&total!==Number(p.totalCount))changedTotal=true;total=Number(p.totalCount);
- let repeated=0;for(const x of p.resultList){const k=String(x.id);if(seen.has(k)){duplicates++;repeated++}else seen.add(k)}
- for(const x of p.resultList){if(x.title)metadata.title++;if(x.description)metadata.description++;if(https(x.imageLink))metadata.image++;if(https(x.link))metadata.destination++;if(x.price?.currency==='USD'&&Number(x.price.amount)>0)metadata.price++;if(https(x.linkCode?.clickUrl))metadata.affiliate++;if(String(x.availability).toLowerCase().replace(/_/g,' ')==='in stock')metadata.inStock++;}received+=p.resultList.length;token=p.nextPage||null;
- pages.push({page:i+1,received:p.resultList.length,duplicates:repeated,hasNextPage:!!token});
- if(!token)break;if(typeof token!=='string'||token.length>8192||tokens.has(token))return reply({error:'Invalid or repeated page token',pages},502);tokens.add(token);
- }
- return reply({test:'CJ cursor basic metadata probe',metadata:{title:metadata.title,description:metadata.description,image:metadata.image,destination:metadata.destination,inStock:metadata.inStock},advertiserId:id,advertiser:retailers[id].name,totalProducts:total,received,uniqueProducts:seen.size,duplicates,changedTotal,hasNextPage:!!token,complete:!token&&received===total&&seen.size===total&&!changedTotal,pages});
+ const fields=['title','description','link','imageLink','availability','isDeleted','price { amount currency }','linkCode(pid:"101963419") { clickUrl }'];const results=[];
+ for(const field of fields){try{
+ const query='{ products(companyId:"8159385",partnerIds:["'+id+'"],limit:1,currency:"USD") { count resultList { id advertiserId '+field+' } } }';
+ const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
+ let d=null;try{d=await res.json()}catch{}const rows=d?.data?.products?.resultList;const accepted=res.ok&&!d?.errors?.length&&Array.isArray(rows)&&rows.length===1&&String(rows[0].advertiserId)===id;
+ const key=field.split(/[ (]/)[0];results.push({field,status:res.status,accepted,valuePresent:accepted&&rows[0][key]!=null});if(res.status===429||res.status===401||res.status===403)break;
+ }catch{results.push({field,accepted:false,error:'Request unavailable'});break;}}
+ return reply({test:'CJ individual field probe',advertiser:retailers[id].name,results});
  }catch{return reply({error:'Private cursor test unavailable'},502)}
 }
