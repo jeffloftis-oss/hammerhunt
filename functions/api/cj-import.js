@@ -11,7 +11,7 @@ export async function onRequestPost({request,env}) {
  const id=String(body.retailerId||'');
  if(!Object.hasOwn(retailers,id))return reply({error:'Retailer not enabled'},403);
  const hour=Math.floor(Date.now()/3600000);
- const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<20 RETURNING count').bind('cj-import:'+hour,1,(hour+1)*3600000).first();
+ const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<120 RETURNING count').bind('cj-import:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
  const db=env.CATALOG;
  const state=await db.prepare('SELECT * FROM cj_import_state WHERE advertiser_id=?').bind(id).first();
