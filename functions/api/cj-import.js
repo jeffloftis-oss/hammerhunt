@@ -21,7 +21,14 @@ export async function onRequestPost({request,env}) {
  const res=await fetch('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:query});
  if(!res.ok)return reply({error:'CJ request failed',upstreamStatus:res.status},502);
  const d=await res.json(),p=d.data?.products,total=Number(p?.totalCount),rows=p?.resultList,next=p?.nextPage||null;
- if(d.errors?.length||!Array.isArray(rows)||!Number.isSafeInteger(total)||total<0||rows.length>50||rows.some(x=>String(x.advertiserId)!==id||x.id==null||!String(x.id))||new Set(rows.map(x=>String(x.id))).size!==rows.length|| (next&&(typeof next!=='string'||next.length>8192||next===token||!rows.length))||(state&&state.expected_total!==total))return reply({error:'Invalid or changed catalog page; no writes'},409);
+ const issues=[];
+ if(d.errors?.length)issues.push('GraphQL errors');
+ if(!Array.isArray(rows))issues.push('Missing result list');
+ if(!Number.isSafeInteger(total)||total<0)issues.push('Invalid total');
+ if(Array.isArray(rows)){if(rows.length>50)issues.push('Oversized page');if(rows.some(x=>String(x.advertiserId)!==id))issues.push('Advertiser mismatch');if(rows.some(x=>x.id==null||!String(x.id)))issues.push('Missing product ID');if(new Set(rows.map(x=>String(x.id))).size!==rows.length)issues.push('Duplicate product IDs');}
+ if(next&&(typeof next!=='string'||next.length>8192||next===token||!rows?.length))issues.push('Invalid next cursor');
+ if(state&&state.expected_total!==total)issues.push('Catalog total changed');
+ if(issues.length)return reply({error:'Invalid or changed catalog page; no writes',issues,total:Number.isFinite(total)?total:null,previousTotal:state?.expected_total??null,received:Array.isArray(rows)?rows.length:null,previousReceived:state?.received??0,graphqlErrors:(d.errors||[]).slice(0,3).map(e=>String(e.message||'').slice(0,250).replace(/Bearer\s+\S+/gi,'[redacted]')),hasNext:!!next},409);
  const received=(state?.received||0)+rows.length;if(received>total||(!next&&received!==total)||(next&&received>=total))return reply({error:'Inconsistent catalog count; no writes'},409);
  const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}};
  const now=Date.now();const statements=[];
