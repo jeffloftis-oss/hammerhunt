@@ -13,6 +13,21 @@ export async function onRequestPost({request,env}){
  if(!ids.includes(body.id))return reply({error:'Unknown retailer'},400);
  const q=String(body.q||'').trim().slice(0,150),offset=Math.max(0,Math.min(50000,Math.floor(Number(body.offset)||0))),order=body.sort==='asc'?'price_cents ASC, product_id':body.sort==='desc'?'price_cents DESC, product_id':'product_id';
  const where="advertiser_id=? AND deleted=0 AND title<>'' AND (?='' OR instr(lower(title||' '||coalesce(description,'')),lower(?))>0)";
+ const v=body.vehicle;
+ if(v&&['7455332','7686542','7897821'].includes(body.id)){
+ const year=Number(v.year),make=String(v.make||'').slice(0,40),model=String(v.model||'').slice(0,60);
+ if(!Number.isInteger(year)||year<1950||year>2027||!make||!model)return reply({error:'Invalid vehicle'},400);
+ const {results:all}=await env.CATALOG.prepare("SELECT product_id,title FROM cj_products WHERE "+where+" ORDER BY "+order).bind(body.id,q,q).all();
+ const norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const aliases=make==='Chevrolet'?['chevrolet','chevy']:make==='Ram'?['ram','dodge']: [make.toLowerCase()];
+ const match=x=>{const t=x.title,lower=t.toLowerCase(),m=norm(model);if(!aliases.some(a=>lower.includes(a))||!norm(t).includes(m))return false;
+ const ranges=[...t.matchAll(/\b((?:19|20)\d{2})\s*[-–—]\s*((?:19|20)\d{2})\b/g)];if(ranges.some(a=>year>=Number(a[1])&&year<=Number(a[2])))return true;
+ const rest=t.replace(/\b(?:19|20)\d{2}\s*[-–—]\s*(?:19|20)\d{2}\b/g,'');return [...rest.matchAll(/\b(?:19|20)\d{2}\b/g)].some(a=>Number(a[0])===year)};
+
+ const filtered=all.filter(match),page=filtered.slice(offset,offset+24);
+ const items=await Promise.all(page.map(p=>env.CATALOG.prepare("SELECT product_id,title,substr(description,1,1500) description,image_url,price_cents FROM cj_products WHERE advertiser_id=? AND product_id=?").bind(body.id,p.product_id).first()));
+ return reply({items,total:filtered.length,offset,fitment:'potential'});
+ }
  const count=await env.CATALOG.prepare("SELECT count(*) AS total FROM cj_products WHERE "+where).bind(body.id,q,q).first();
  const {results}=await env.CATALOG.prepare("SELECT product_id,title,substr(description,1,1500) description,image_url,price_cents FROM cj_products WHERE "+where+" ORDER BY "+order+" LIMIT 24 OFFSET ?").bind(body.id,q,q,offset).all();
  return reply({items:results,total:count.total,offset});
