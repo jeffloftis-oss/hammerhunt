@@ -9,6 +9,6 @@ export async function onRequestPost({request,env}){
  if(b.action==='status')return reply(await getBackfillStatus(env.CATALOG));
  if(b.action!=='run')return reply({error:'Select a valid action'},400);
  if(b.confirm!==true)return reply({error:'Explicit confirmation required to use one CJ request'},400);
- const result=await runOneBatch(env);return reply(result,result.status);
+ const result=await runOneBatch(env,{allowSecondTest:true});return reply(result,result.status);
  }catch{return reply({error:'Metadata operation failed; check checkpoint before any retry'},502)}
 }

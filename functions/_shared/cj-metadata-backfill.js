@@ -38,14 +38,18 @@ export async function getBackfillStatus(db,now=Date.now()){
  const catalogCount=Number(coverage.catalog_count)||0,fresh=Number(coverage.fresh_metadata)||0;
  return {retailer:'OEDRO',catalogCount,freshMetadata:fresh,freshDeals:Number(coverage.fresh_deals)||0,fullFreshCoverage:catalogCount>0&&fresh===catalogCount,pass:state,notice:'Pass finished does not mean complete catalog coverage; duplicate pages and unmatched product prices can leave gaps.'};
 }
-export async function runOneBatch(env,{now=Date.now(),fetcher=fetch}={}){
+export async function runOneBatch(env,{now=Date.now(),fetcher=fetch,allowSecondTest=false}={}){
  if(!env.CATALOG||!env.API_LIMITS||!env.CJ_ACCESS_TOKEN)return {status:503,error:'Metadata backfill unavailable'};
  const db=env.CATALOG,prior=await readState(db);
  if(prior?.pass_finished&&now-prior.updated_at<3600000)return {status:409,error:'Pass ended; wait at least one hour before rescanning',backfill:await getBackfillStatus(db,now)};
  const hour=Math.floor(now/3600000);
- // Use same diagnostic bucket as the prior identifiers test, plus a separate 1/hour cap.
- // A failed upstream request still consumes its slot; no automatic retry.
- if(!await slot(env.API_LIMITS,'cj-metadata-backfill',1,hour))return {status:429,error:'One backfill request per hour maximum'};
+ // The normal/scheduled cap stays at one per hour. Enable a single second manual
+ // test only after a successful first 50-product batch in the same hour. Its
+ // checkpoint must exist before the second test can reserve its slot.
+ const secondTest=allowSecondTest===true&&prior&&!prior.pass_finished&&prior.next_offset===LIMIT&&prior.received===LIMIT&&prior.matched===LIMIT&&Math.floor(prior.updated_at/3600000)===hour;
+ const max=secondTest?2:1;
+ // A failed request consumes its slot; both paths share the two-CJ-request budget.
+ if(!await slot(env.API_LIMITS,'cj-metadata-backfill',max,hour))return {status:429,error:'Backfill request limit reached; wait for next hour'};
  if(!await slot(env.API_LIMITS,'cj-identifiers',2,hour))return {status:429,error:'CJ diagnostic window already used; wait for next hour'};
  const restart=!prior||prior.pass_finished,offset=restart?0:prior.next_offset,started=restart?now:prior.run_started_at,expected=restart?null:prior.expected_total;
  const response=await fetcher('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:makeQuery(offset)});
