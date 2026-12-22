@@ -11,8 +11,9 @@ export async function onRequestPost({request,env}){
  if(!reserved)return reply({error:'Dashboard refresh limit reached'},429);
  const ids=['7455332','7686542','7895424','7897821','8048365','6404897','7797916','7016567','6936377','7636568','5396115'];
  if(!ids.includes(body.id))return reply({error:'Unknown retailer'},400);
- const q=String(body.q||'').trim().slice(0,150),offset=Math.max(0,Math.min(50000,Math.floor(Number(body.offset)||0))),order=body.sort==='asc'?'price_cents ASC, product_id':body.sort==='desc'?'price_cents DESC, product_id':'product_id';
- const where="advertiser_id=? AND deleted=0 AND title<>'' AND (?='' OR instr(lower(title||' '||coalesce(description,'')),lower(?))>0)";
+ const normalize=s=>s.toLowerCase().replace(/headlites?/g,'headlights').replace(/taillites?/g,'taillights').replace(/tonneu/g,'tonneau').replace(/chevrolet|chevy/g,'chevrolet').replace(/[^a-z0-9]/g,'');
+ const q=normalize(String(body.q||'').trim().slice(0,150)),offset=Math.max(0,Math.min(50000,Math.floor(Number(body.offset)||0))),order=body.sort==='asc'?'price_cents ASC, product_id':body.sort==='desc'?'price_cents DESC, product_id':'product_id';
+ const where="advertiser_id=? AND deleted=0 AND title<>'' AND (?='' OR instr(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(lower(title||' '||coalesce(description,'')),'headlites','headlights'),'headlite','headlight'),'taillites','taillights'),'taillite','taillight'),'tonneu','tonneau'),'chevy','chevrolet'),' ',''),'-',''),'–',''),'—',''),'/',''),'.',''),',',''),'_',''),lower(?))>0)";
  const v=body.vehicle;
  if(v&&['7455332','7686542','7897821'].includes(body.id)){
  const year=Number(v.year),make=String(v.make||'').slice(0,40),model=String(v.model||'').slice(0,60);
