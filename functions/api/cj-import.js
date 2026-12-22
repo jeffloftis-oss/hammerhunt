@@ -7,11 +7,11 @@ export async function onRequestPost({request,env}) {
  const body=JSON.parse(raw);
  const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const a=await hash(String(body.key||'')),b=await hash(env.EBAY_TEST_KEY);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];if(diff)return reply({error:'Incorrect preview password'},401);
- const retailers=Object.freeze({'5357356':{name:'Rexing'},'4297609':{name:'Click & Grow'},'7227611':{name:'Electronic Express'},'7897821':{name:'Nilight'},'7455332':{name:'OEDRO'},'7797916':{name:'ALLPOWERS'},'6404897':{name:'Aiper'},'7895424':{name:'Aurzen'},'7686542':{name:'KSP Performance'},'7016567':{name:'Kings Camo'},'8048365':{name:'TOPOAK Overland'}});
+ const retailers=Object.freeze({'5357356':{name:'Rexing'},'4297609':{name:'Click & Grow'},'7227611':{name:'Electronic Express'},'7897821':{name:'Nilight'},'7455332':{name:'OEDRO'},'7797916':{name:'ALLPOWERS'},'6404897':{name:'Aiper'},'7895424':{name:'Aurzen'},'7686542':{name:'KSP Performance'},'7016567':{name:'Kings Camo'},'8048365':{name:'TOPOAK Overland'},'5396115':{name:'Eastwood'},'7636568':{name:'Coofandy'},'6936377':{name:'AndaSeat'}});
  const id=String(body.retailerId||'');
  if(!Object.hasOwn(retailers,id))return reply({error:'Retailer not enabled'},403);
  const hour=Math.floor(Date.now()/3600000);
- const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<120 RETURNING count').bind('cj-import:'+hour,1,(hour+1)*3600000).first();
+ const reserved=await env.API_LIMITS.prepare('INSERT INTO limits(key,count,expires) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count<260 RETURNING count').bind('cj-import:'+hour,1,(hour+1)*3600000).first();
  if(!reserved)return reply({error:'Test limit reached'},429);
  const db=env.CATALOG;
  const state=await db.prepare('SELECT * FROM cj_import_state WHERE advertiser_id=?').bind(id).first();
