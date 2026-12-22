@@ -19,7 +19,7 @@ export async function onRequestPost({request,env}){
  if(v&&(body.id==='all'||['7455332','7686542','7897821'].includes(body.id))){
  const year=Number(v.year),make=String(v.make||'').slice(0,40),model=String(v.model||'').slice(0,60);
  if(!Number.isInteger(year)||year<1950||year>2027||!make||!model)return reply({error:'Invalid vehicle'},400);
- const {results:all}=await env.CATALOG.prepare("SELECT advertiser_id,product_id,title FROM cj_products WHERE "+where+" ORDER BY "+order).bind(...scope,q,q).all();
+ const {results:all}=await env.CATALOG.prepare("SELECT advertiser_id,product_id,title FROM (SELECT * FROM cj_products WHERE advertiser_id<>'7455332' OR NOT EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1) UNION ALL SELECT * FROM cj_refresh_products WHERE advertiser_id='7455332' AND EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1)) WHERE "+where+" ORDER BY "+order).bind(...scope,q,q).all();
  const norm=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
  const aliases=make==='Chevrolet'?['chevrolet','chevy']:make==='Ram'?['ram','dodge']: [make.toLowerCase()];
  const match=x=>{const t=x.title,lower=t.toLowerCase(),m=norm(model);if(!aliases.some(a=>lower.includes(a))||!norm(t).includes(m))return false;
@@ -27,11 +27,11 @@ export async function onRequestPost({request,env}){
  const rest=t.replace(/\b(?:19|20)\d{2}\s*[-–—]\s*(?:19|20)\d{2}\b/g,'');return [...rest.matchAll(/\b(?:19|20)\d{2}\b/g)].some(a=>Number(a[0])===year)};
 
  const filtered=all.filter(match),page=filtered.slice(offset,offset+24);
- const items=await Promise.all(page.map(p=>env.CATALOG.prepare("SELECT advertiser_id,product_id,title,substr(description,1,1500) description,image_url,price_cents FROM cj_products WHERE advertiser_id=? AND product_id=?").bind(p.advertiser_id,p.product_id).first()));
+ const items=await Promise.all(page.map(p=>env.CATALOG.prepare("SELECT advertiser_id,product_id,title,substr(description,1,1500) description,image_url,price_cents FROM (SELECT * FROM cj_products WHERE advertiser_id<>'7455332' OR NOT EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1) UNION ALL SELECT * FROM cj_refresh_products WHERE advertiser_id='7455332' AND EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1)) WHERE advertiser_id=? AND product_id=?").bind(p.advertiser_id,p.product_id).first()));
  return reply({items,total:filtered.length,offset,fitment:'potential'});
  }
- const count=await env.CATALOG.prepare("SELECT count(*) AS total FROM cj_products WHERE "+where).bind(...scope,q,q).first();
- const {results}=await env.CATALOG.prepare("SELECT advertiser_id,product_id,title,substr(description,1,1500) description,image_url,price_cents FROM cj_products WHERE "+where+" ORDER BY "+order+" LIMIT 24 OFFSET ?").bind(...scope,q,q,offset).all();
+ const count=await env.CATALOG.prepare("SELECT count(*) AS total FROM (SELECT * FROM cj_products WHERE advertiser_id<>'7455332' OR NOT EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1) UNION ALL SELECT * FROM cj_refresh_products WHERE advertiser_id='7455332' AND EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1)) WHERE "+where).bind(...scope,q,q).first();
+ const {results}=await env.CATALOG.prepare("SELECT advertiser_id,product_id,title,substr(description,1,1500) description,image_url,price_cents FROM (SELECT * FROM cj_products WHERE advertiser_id<>'7455332' OR NOT EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1) UNION ALL SELECT * FROM cj_refresh_products WHERE advertiser_id='7455332' AND EXISTS (SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7455332' AND complete=1)) WHERE "+where+" ORDER BY "+order+" LIMIT 24 OFFSET ?").bind(...scope,q,q,offset).all();
  return reply({items:results,total:count.total,offset});
  }catch{return reply({error:'Catalog unavailable'},502)}
 }
