@@ -3,16 +3,18 @@ const SNAPSHOT = 'cj_electronic_express_launch_20261223';
 const HOSTS = new Set(['www.tkqlhce.com','www.kqzyfj.com','www.jdoqocy.com','www.anrdoezrs.net','www.dpbolvw.net']);
 const DAY = 86400000;
 
-// Approved Electronic Express only; the staging source is selected only after
-// a complete, count-consistent pass. A frozen launch snapshot prevents an
-// in-progress import from emptying the public shelves.
-const SOURCE = `WITH ready AS (
- SELECT 1 FROM cj_refresh_state WHERE advertiser_id='7227611' AND complete=1
- AND received=expected_total AND expected_total>0
- AND expected_total=(SELECT count(*) FROM cj_refresh_products WHERE advertiser_id='7227611')
-), source AS (
- SELECT * FROM cj_refresh_products WHERE advertiser_id='7227611' AND EXISTS(SELECT 1 FROM ready)
- UNION ALL SELECT * FROM ${SNAPSHOT} WHERE advertiser_id='7227611' AND NOT EXISTS(SELECT 1 FROM ready)
+// Approved Electronic Express only; a validated snapshot keeps the public shelf stable.
+// The last fully validated public snapshot owns product identity, links and
+// descriptions. Overlay price only from a newer exact-SKU/exact-destination
+// feed row. Deleted SKUs disappear immediately; new SKUs wait for promotion.
+const SOURCE = `WITH source AS (
+ SELECT b.product_id,b.title,b.description,b.image_url,b.destination_url,b.affiliate_url,
+ CASE WHEN s.updated_at>b.updated_at AND s.destination_url=b.destination_url THEN s.price_cents ELSE b.price_cents END AS price_cents,
+ CASE WHEN s.updated_at>b.updated_at AND s.destination_url=b.destination_url THEN s.updated_at ELSE b.updated_at END AS updated_at,
+ b.availability,b.deleted
+ FROM ${SNAPSHOT} b LEFT JOIN cj_refresh_products s
+ ON s.advertiser_id=b.advertiser_id AND s.product_id=b.product_id
+ WHERE b.advertiser_id='7227611' AND (s.deleted IS NULL OR s.deleted=0 OR s.updated_at<=b.updated_at)
 ), display AS (
  SELECT product_id,title,substr(description,1,1500) description,image_url,destination_url,affiliate_url,
  updated_at,availability,
