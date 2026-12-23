@@ -24,6 +24,14 @@ const SOURCE = `WITH ready AS (
 function https(value){
  try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port?u:null}catch{return null}
 }
+function decodeTitle(s){
+ const named={amp:'&',quot:'"',apos:"'",nbsp:' ',lt:'<',gt:'>'};
+ return String(s).replace(/&(?:#(x[0-9a-f]+|[0-9]+)|([a-z]+));/gi,(match,n,name)=>{
+  if(name)return named[name.toLowerCase()]??match;
+  const code=n[0].toLowerCase()==='x'?parseInt(n.slice(1),16):Number(n);
+  return Number.isInteger(code)&&code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):match;
+ });
+}
 export function mapProduct(x,publish){
  const u=https(x.affiliate_url),d=https(x.destination_url),i=https(x.image_url);
  if(!u||!d||!i||!HOSTS.has(u.hostname)||u.pathname!=='/click-101963419-17363598'||d.hostname!=='www.electronicexpress.com'||!d.pathname.startsWith('/catalog/')||u.searchParams.getAll('url').length!==1||u.searchParams.getAll('cjsku').length!==1||u.searchParams.get('cjsku')!==x.product_id||https(u.searchParams.get('url'))?.href!==d.href||!x.title?.trim())return null;
@@ -31,7 +39,7 @@ export function mapProduct(x,publish){
  // Feed descriptions can contain time-sensitive price claims. Hide those
  // rather than repeat an old deal or claim unverified stock.
  const description=String(x.description||'');
- return {id:x.product_id,title:x.title,image:i.href,url:publish?u.href:null,price,salePrice:null,description:/\$|\b(?:price|discount|sale ends|in stock|out of stock|limited time|free shipping)\b/i.test(description)?'':description,availability:'unknown',usa:false,catalogUpdatedAt:x.updated_at};
+ return {id:x.product_id,title:decodeTitle(x.title),image:i.href,url:publish?u.href:null,price,salePrice:null,description:/\$|\b(?:price|discount|sale ends|in stock|out of stock|limited time|free shipping)\b/i.test(description)?'':description,availability:'unknown',usa:false,catalogUpdatedAt:x.updated_at};
 }
 export async function onRequestGet({request,env}){
  const publish=env.PUBLIC_STORE==='true';
@@ -44,7 +52,17 @@ export async function onRequestGet({request,env}){
   if(!Number.isInteger(offset)||!Number.isInteger(limit)||limit<1||!['','asc','desc','name'].includes(sort))return reply({error:'Invalid catalog request'},400);
   const now=Date.now();
   const where=" WHERE (?='' OR instr(lower(title||' '||coalesce(description,'')||' '||product_id||' Electronic Express'),?)>0)";
-  const order=sort==='asc'?'fresh_price IS NULL, fresh_price ASC, product_id':sort==='desc'?'fresh_price IS NULL, fresh_price DESC, product_id':sort==='name'?'title COLLATE NOCASE, product_id':'product_id';
+  // Interleave the first products of common departments, instead of showing
+  // dozens of accessories with neighboring SKUs on the opening shelf.
+  const department=`CASE WHEN lower(title) LIKE '%microwave%' OR lower(title) LIKE '%refrigerator%' OR lower(title) LIKE '%dishwasher%' OR lower(title) LIKE '%washer%' OR lower(title) LIKE '%oven%' THEN 1
+   WHEN lower(title) LIKE '% tv%' OR lower(title) LIKE '%television%' OR lower(title) LIKE '%oled%' THEN 2
+   WHEN lower(title) LIKE '%laptop%' OR lower(title) LIKE '%notebook%' OR lower(title) LIKE '%desktop computer%' THEN 3
+   WHEN lower(title) LIKE '%speaker%' OR lower(title) LIKE '%soundbar%' OR lower(title) LIKE '%headphone%' THEN 4
+   WHEN lower(title) LIKE '%camera%' OR lower(title) LIKE '%camcorder%' THEN 5
+   WHEN lower(title) LIKE '%gaming%' OR lower(title) LIKE '%console%' THEN 6
+   ELSE 7 END`;
+  const featured=`row_number() OVER (PARTITION BY ${department} ORDER BY product_id), ${department}, product_id`;
+  const order=sort==='asc'?'fresh_price IS NULL, fresh_price ASC, product_id':sort==='desc'?'fresh_price IS NULL, fresh_price DESC, product_id':sort==='name'?'title COLLATE NOCASE, product_id':featured;
   const bindings=[now-DAY,now,q,q];
   const [count,page]=await env.CATALOG.batch([
    env.CATALOG.prepare(SOURCE+' SELECT count(*) total, sum(CASE WHEN fresh_price IS NOT NULL THEN 1 ELSE 0 END) priced, max(updated_at) updated FROM display'+where).bind(...bindings),
