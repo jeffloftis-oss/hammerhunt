@@ -12,10 +12,26 @@ const stateDDL=`CREATE TABLE IF NOT EXISTS cj_metadata_backfill_state(
 const clean=v=>v==null||String(v).trim()===''?null:String(v).slice(0,240);
 function cents(p,zero=false){if(p?.currency!=='USD'||p.amount==null||!/^\d+(?:\.\d{1,2})?$/.test(String(p.amount)))return null;const n=Math.round(Number(p.amount)*100);return Number.isSafeInteger(n)&&n>=(zero?0:1)?n:null}
 export function makeQuery(offset){if(!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid offset');return '{ shoppingProducts(companyId:"8159385",partnerIds:["'+ADVERTISER+'"],limit:'+LIMIT+',offset:'+offset+',currency:"USD"){ count totalCount resultList { id advertiserId title price { amount currency } salePrice { amount currency } availability color size itemGroupId isBundle multipack shipping { price { amount currency } service country region postalCode locationGroupName minimumHandlingTime maximumHandlingTime minimumTransitTime maximumTransitTime } } } }'}
+// Keep diagnostics strictly bounded: no raw GraphQL messages, response bodies,
+// product data, headers or tokens. The status ledger stores 120 characters.
+class MetadataPageError extends Error {}
+const diagnosticNumber=v=>Number.isSafeInteger(v)&&v>=0?String(v):'?';
+function pageError(code,offset,expected,fields={}){
+ const detail=Object.entries(fields).map(([key,value])=>key+'='+diagnosticNumber(value)).join(' ');
+ return new MetadataPageError(('CJ '+code+' offset='+diagnosticNumber(offset)+' expected='+diagnosticNumber(expected)+(detail?' '+detail:'')+'; checkpoint kept').slice(0,120));
+}
 export function parsePage(data,offset,expected){
  const p=data?.data?.shoppingProducts,rows=p?.resultList,total=Number(p?.totalCount);
- if(data?.errors?.length||!Array.isArray(rows)||p.totalCount==null||!Number.isSafeInteger(total)||total<0||rows.length>LIMIT||offset+rows.length>total||(expected!=null&&expected!==total)||(!rows.length&&offset<total))throw Error('Invalid or changed metadata page; checkpoint preserved');
- if(rows.some(p=>String(p.advertiserId)!==ADVERTISER||p.id==null||!String(p.id).trim()||String(p.id).length>240))throw Error('Invalid advertiser or product identity');
+ if(data?.errors?.length)throw pageError('GRAPHQL_ERRORS',offset,expected,{errors:data.errors.length});
+ if(!p||typeof p!=='object')throw pageError('MISSING_PAGE',offset,expected);
+ if(!Array.isArray(rows))throw pageError('INVALID_RESULT_LIST',offset,expected);
+ if(p.totalCount==null)throw pageError('MISSING_TOTAL',offset,expected,{rows:rows.length});
+ if(!Number.isSafeInteger(total)||total<0)throw pageError('INVALID_TOTAL',offset,expected,{rows:rows.length});
+ if(rows.length>LIMIT)throw pageError('OVERSIZED_PAGE',offset,expected,{rows:rows.length,total});
+ if(expected!=null&&expected!==total)throw pageError('TOTAL_CHANGED',offset,expected,{actual:total,rows:rows.length});
+ if(offset+rows.length>total)throw pageError('OUT_OF_BOUNDS',offset,expected,{total,rows:rows.length});
+ if(!rows.length&&offset<total)throw pageError('PREMATURE_EMPTY_PAGE',offset,expected,{total,rows:0});
+ if(rows.some(p=>!p||typeof p!=='object'||String(p.advertiserId)!==ADVERTISER||p.id==null||!String(p.id).trim()||String(p.id).length>240))throw pageError('INVALID_PRODUCT_IDENTITY',offset,expected,{rows:rows.length});
  const unique=new Map(),conflicts=new Set();
  for(const row of rows){const id=String(row.id);if(unique.has(id)&&JSON.stringify(unique.get(id))!==JSON.stringify(row)){conflicts.add(id);continue}unique.set(id,row)}
  for(const id of conflicts)unique.delete(id);
@@ -52,9 +68,10 @@ export async function runOneBatch(env,{now=Date.now(),fetcher=fetch,allowSecondT
  if(!await slot(env.API_LIMITS,'cj-metadata-backfill',max,hour))return {status:429,error:'Backfill request limit reached; wait for next hour'};
  if(!await slot(env.API_LIMITS,'cj-identifiers',2,hour))return {status:429,error:'CJ diagnostic window already used; wait for next hour'};
  const restart=!prior||prior.pass_finished,offset=restart?0:prior.next_offset,started=restart?now:prior.run_started_at,expected=restart?null:prior.expected_total;
- const response=await fetcher('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:makeQuery(offset)});
- if(!response.ok)return {status:502,error:'CJ metadata request failed; checkpoint preserved',upstreamStatus:response.status};
- let page;try{page=parsePage(await response.json(),offset,expected)}catch(e){return {status:502,error:e.message}}
+ let response;try{response=await fetcher('https://ads.api.cj.com/query',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+env.CJ_ACCESS_TOKEN.trim(),'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:makeQuery(offset)})}catch{return {status:502,error:pageError('REQUEST_FAILED',offset,expected).message}}
+ if(!response.ok)return {status:502,error:pageError('UPSTREAM_HTTP',offset,expected,{status:response.status}).message,upstreamStatus:response.status};
+ let payload;try{payload=await response.json()}catch{return {status:502,error:pageError('INVALID_JSON',offset,expected).message}}
+ let page;try{page=parsePage(payload,offset,expected)}catch(e){return {status:502,error:e instanceof MetadataPageError?e.message:pageError('PAGE_VALIDATION_FAILED',offset,expected).message}}
  const ids=page.rows.map(row=>String(row.id));
  const catalog=new Map();
  if(ids.length){const q=`WITH source AS (${sourceSQL}) SELECT * FROM source WHERE product_id IN (${ids.map(()=>'?').join(',')})`;const {results}=await db.prepare(q).bind(ADVERTISER,ADVERTISER,ADVERTISER,ADVERTISER,...ids).all();for(const r of results)catalog.set(r.product_id,r.price_cents)}
