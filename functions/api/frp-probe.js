@@ -44,7 +44,10 @@ export async function onRequestPost({request,env}) {
     const h=Math.floor(Date.now()/3600000), key='cj-identifiers:'+h, expiry=(h+1)*3600000;
     const others=['cj-discovery:'+h,'cj-catalog:'+h,'cj-qualification:'+h];
     // Leave a shared diagnostic slot available for the hourly OEDRO :17 run.
-    const cap=new Date().getUTCMinutes()<20?1:2;
+    // One operator-authorized extra diagnostic in this exact UTC hour, after the scheduled OEDRO run.
+    // The atomic shared counter makes this a single extra attempt and expires it automatically.
+    const oneTimeExtra = h === 499490 && new Date().getUTCMinutes() >= 20;
+    const cap=oneTimeExtra?3:(new Date().getUTCMinutes()<20?1:2);
     const reserve=await env.API_LIMITS.prepare(
       'INSERT INTO limits(key,count,expires) SELECT ?,1,? WHERE (SELECT COALESCE(SUM(count),0) FROM limits WHERE key IN (?,?,?,?)) < ? ON CONFLICT(key) DO UPDATE SET count=count+1 WHERE count+(SELECT COALESCE(SUM(count),0) FROM limits WHERE key IN (?,?,?)) < ? RETURNING count'
     ).bind(key,expiry,key,...others,cap,...others,cap).first();
