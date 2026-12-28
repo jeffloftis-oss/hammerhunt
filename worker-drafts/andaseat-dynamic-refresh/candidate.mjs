@@ -246,6 +246,18 @@ const asInsert=`INSERT INTO ${AS_PRODUCTS}(product_id,title,description,image_ur
 async function asHold(db,reason,observed=null){
  await db.prepare(`UPDATE ${AS_STATE} SET status='review',last_result=?,observed_total=COALESCE(?,observed_total) WHERE singleton=1`).bind(reason,observed).run();
 }
+// Store only sanitized private SKU/variant evidence. No token or affiliate URL.
+function asDiagnosticUrl(raw){
+ try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&u.hostname==='www.andaseat.com'&&/^\/products\/[^/]+\/?$/.test(u.pathname)&&u.searchParams.getAll('variant').length===1&&/^\d+$/.test(u.searchParams.get('variant')||'')&&[...u.searchParams.keys()].length===1&&!u.hash?u.href.slice(0,2048):null}catch{return null}
+}
+const asDiagnosticSku=v=>typeof v==='string'&&v.length<=250?v:null;
+async function asDiagnosticHold(db,s,now,reason,total,evidence){
+ const safe=evidence.slice(0,100).map(e=>({kind:e.kind,sku:asDiagnosticSku(e.sku),prior_sku:asDiagnosticSku(e.prior_sku),old_destination:asDiagnosticUrl(e.old_destination),new_destination:asDiagnosticUrl(e.new_destination)}));
+ await db.batch([
+  db.prepare("INSERT INTO cj_andaseat_variant_diagnostics(attempt_at,reason,observed_total,received_before,evidence_json) VALUES(?,?,?,?,?)").bind(now,reason,total,s.received,JSON.stringify(safe)),
+  db.prepare(`UPDATE ${AS_STATE} SET status='review',last_result=?,observed_total=COALESCE(?,observed_total) WHERE singleton=1`).bind(reason,total)
+ ]);
+}
 async function asRestart(db,s,total){
  // A changed total invalidates the cursor. Do not splice pages from different totals.
  // Never consume another CJ call in this tick or touch the old completed stage.
@@ -309,17 +321,28 @@ async function andaseatRefresh(event,env){
   if(!r.ok){if(r.status===429){await db.batch([db.prepare("UPDATE cj_blocked_retry_state SET next_attempt=MAX(next_attempt,?) WHERE status!='ready'").bind(now+6*RETRY_HOUR),db.prepare(`UPDATE ${AS_STATE} SET status='review',last_result='upstream_http_429' WHERE singleton=1`)]);}else await asHold(db,'upstream_http_'+r.status);return true;}
   const d=await r.json(),p=d.data?.products,raw=p?.resultList,next=p?.nextPage||null,total=Number(p?.totalCount);
   if(d.errors?.length||p?.totalCount==null||!Number.isSafeInteger(total)||p?.count==null||!Array.isArray(raw)||raw.length>50||Number(p.count)!==raw.length||
-    raw.some(x=>!x||String(x.advertiserId)!==AS_ID||x.id==null)||new Set(raw.map(x=>String(x.id))).size!==raw.length){await asHold(db,'unexpected_total_or_page_review');return true;}
+    raw.some(x=>!x||String(x.advertiserId)!==AS_ID||x.id==null)){await asHold(db,'unexpected_total_or_page_review');return true;}
+  if(new Set(raw.map(x=>String(x.id))).size!==raw.length){
+   const seen=new Map(),evidence=[];for(const x of raw){const sku=String(x.id),prior=seen.get(sku);if(prior)evidence.push({kind:'duplicate_sku_within_page',sku,prior_sku:sku,old_destination:prior.link,new_destination:x.link});else seen.set(sku,x);}
+   await asDiagnosticHold(db,s,now,'unexpected_total_or_page_review',total,evidence);return true;
+  }
   if(!withinInventoryBuffer(s.baseline_total,total)){await asHold(db,'count_outside_buffer_review',total);return true;}
   if(s.expected_total!==null&&s.expected_total!==total){await asRestart(db,s,total);return true;}
   const received=s.received+raw.length;
   if(raw.length!==Math.min(50,total-s.received)||(next&&(typeof next!=='string'||next===s.cursor||next.length>4096||received>=total))||(!next&&received!==total)){await asHold(db,'pagination_review',total);return true;}
   const rows=raw.map(x=>asRow(x,now));
   if(rows.some(x=>!x)){await asHold(db,'missing_or_incorrect_native_link_or_metadata',total);return true;}
-  if(new Set(rows.map(x=>x.destination_url)).size!==rows.length){await asHold(db,'duplicate_variant_destination',total);return true;}
-  const dup=await db.prepare(`SELECT COUNT(*) n FROM ${AS_PRODUCTS} WHERE product_id IN (SELECT json_extract(value,'$.product_id') FROM json_each(?)) OR destination_url IN (SELECT json_extract(value,'$.destination_url') FROM json_each(?))`).bind(JSON.stringify(rows),JSON.stringify(rows)).first();
-  const changed=await db.prepare(`SELECT COUNT(*) n FROM cj_refresh_products o JOIN json_each(?) j ON o.product_id=json_extract(j.value,'$.product_id') WHERE o.advertiser_id='6936377' AND o.destination_url IS NOT json_extract(j.value,'$.destination_url')`).bind(JSON.stringify(rows)).first();
-  if(dup.n||changed.n){await asHold(db,'duplicate_or_changed_existing_variant',total);return true;}
+  if(new Set(rows.map(x=>x.destination_url)).size!==rows.length){
+   const seen=new Map(),evidence=[];for(const x of rows){const prior=seen.get(x.destination_url);if(prior)evidence.push({kind:'duplicate_destination_within_page',sku:x.product_id,prior_sku:prior.product_id,old_destination:prior.destination_url,new_destination:x.destination_url});else seen.set(x.destination_url,x);}
+   await asDiagnosticHold(db,s,now,'duplicate_variant_destination',total,evidence);return true;
+  }
+  const input=JSON.stringify(rows);
+  const {results:duplicates}=await db.prepare(`SELECT CASE WHEN o.product_id=json_extract(j.value,'$.product_id') THEN 'duplicate_sku_across_pages' ELSE 'duplicate_destination_across_pages' END kind,
+   json_extract(j.value,'$.product_id') sku,o.product_id prior_sku,o.destination_url old_destination,json_extract(j.value,'$.destination_url') new_destination
+   FROM ${AS_PRODUCTS} o JOIN json_each(?) j ON o.product_id=json_extract(j.value,'$.product_id') OR o.destination_url=json_extract(j.value,'$.destination_url') LIMIT 100`).bind(input).all();
+  const {results:changed}=await db.prepare(`SELECT 'changed_existing_variant' kind,json_extract(j.value,'$.product_id') sku,o.product_id prior_sku,o.destination_url old_destination,json_extract(j.value,'$.destination_url') new_destination
+   FROM cj_refresh_products o JOIN json_each(?) j ON o.product_id=json_extract(j.value,'$.product_id') WHERE o.advertiser_id='6936377' AND o.destination_url IS NOT json_extract(j.value,'$.destination_url') LIMIT 100`).bind(input).all();
+  if(duplicates.length||changed.length){await asDiagnosticHold(db,s,now,'duplicate_or_changed_existing_variant',total,[...changed,...duplicates]);return true;}
   await db.batch([
    ...Array.from({length:Math.ceil(rows.length/10)},(_,i)=>db.prepare(asInsert).bind(JSON.stringify(rows.slice(i*10,i*10+10)))),
    db.prepare(`UPDATE ${AS_STATE} SET status=?,cursor=?,expected_total=?,observed_total=?,received=?,first_saved=CASE WHEN first_saved=0 THEN ? ELSE first_saved END,last_result=? WHERE singleton=1`).bind(next?'collecting':'finalizing',next,total,total,received,now,next?'page_saved':'last_page_saved')

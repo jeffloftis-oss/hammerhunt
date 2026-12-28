@@ -70,10 +70,10 @@ function asPage(start,total=138,f=asItem){let n=Math.min(50,total-start);return 
  const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>{const x=asItem(n);x.linkCode.clickUrl=x.linkCode.clickUrl.replace('15730018','99999');return x}));await tick(w,t);assert.equal(stateAS(w).status,'review');assert.equal(count(w),0);
 }
 {
- const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>{const x=asItem(n);const old=x.link;x.link=x.link.replace('400000000000','500000000000');x.linkCode.clickUrl=x.linkCode.clickUrl.replace(encodeURIComponent(old),encodeURIComponent(x.link));return x}));await tick(w,t);assert.equal(stateAS(w).last_result,'duplicate_or_changed_existing_variant');assert.equal(stageAS(w).fresh,0);
+ const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>{const x=asItem(n);const old=x.link;x.link=x.link.replace('400000000000','500000000000');x.linkCode.clickUrl=x.linkCode.clickUrl.replace(encodeURIComponent(old),encodeURIComponent(x.link));return x}));await tick(w,t);assert.equal(stateAS(w).last_result,'duplicate_or_changed_existing_variant');assert.equal(stageAS(w).fresh,0);const d=w.db.prepare("SELECT * FROM cj_andaseat_variant_diagnostics").get();const evidence=JSON.parse(d.evidence_json);assert.equal(evidence.length,50);assert.equal(evidence[0].kind,'changed_existing_variant');assert.equal(evidence[0].sku,'CHAIR-0');assert.notEqual(evidence[0].old_destination,evidence[0].new_destination);assert.equal(Object.keys(evidence[0]).length,5);
 }
 {
- const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>asItem(n%50)));await tick(w,t);await tick(w,t+7200000);assert.equal(stateAS(w).status,'review');assert.equal(stageAS(w).fresh,0);assert.equal(count(w),50);
+ const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>asItem(n%50)));await tick(w,t);await tick(w,t+7200000);assert.equal(stateAS(w).status,'review');assert.equal(stageAS(w).fresh,0);assert.equal(count(w),50);const d=w.db.prepare("SELECT * FROM cj_andaseat_variant_diagnostics").get();assert.equal(JSON.parse(d.evidence_json)[0].kind,'duplicate_sku_across_pages');
 }
 {
  const w=asSetup();mock(w,()=>new Response('limited',{status:429}));await tick(w,t);assert.equal(stateAS(w).last_result,'upstream_http_429');await tick(w,t+7200000);assert.equal(w.calls.length,1);assert.equal(stageAS(w).fresh,0);
@@ -120,6 +120,15 @@ for(const [baseline,total] of [[138,123],[50,39],[50,61],[50,0]]){
 {
  const w=asSetup();assert.throws(()=>w.db.prepare("UPDATE cj_andaseat_launch_refresh_state_v2 SET expected_total=153").run(),/CHECK/);assert.throws(()=>w.db.prepare("UPDATE cj_andaseat_launch_refresh_state_v2 SET buffer=10").run(),/CHECK/);
  assert.equal(w.db.prepare("SELECT last_result FROM cj_andaseat_launch_refresh_state").get().last_result,'unexpected_total_or_page_review');
+}
+// Within-page duplicate SKU and duplicate destinations report exact identities without saving any products.
+{
+ const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>asItem(n%25)));await tick(w,t);
+ const d=w.db.prepare("SELECT * FROM cj_andaseat_variant_diagnostics").get();assert.equal(JSON.parse(d.evidence_json)[0].kind,'duplicate_sku_within_page');assert.equal(count(w),0);assert.equal(stateAS(w).status,'review');
+}
+{
+ const w=asSetup();mock(w,(id,start)=>asPage(start,138,n=>{const x=asItem(n);if(n===1){const old=x.link;x.link=asItem(0).link;x.linkCode.clickUrl=x.linkCode.clickUrl.replace(encodeURIComponent(old),encodeURIComponent(x.link));}return x}));await tick(w,t);
+ const d=w.db.prepare("SELECT * FROM cj_andaseat_variant_diagnostics").get();assert.equal(JSON.parse(d.evidence_json)[0].kind,'duplicate_destination_within_page');assert.equal(count(w),0);assert.equal(stateAS(w).status,'review');assert.equal(stageAS(w).n,138);
 }
 Date.now=originalNow;
 console.log('PASS: dynamic positive count within max(ceil(10%),10), both boundary directions and 10-product minimum, mid-pass restart, churn, DB constraints, exact links and variants, no stage writes before complete, public unchanged, shared slot / 429 / delay / priority safeguards.');

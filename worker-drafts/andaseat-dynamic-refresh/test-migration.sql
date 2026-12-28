@@ -86,3 +86,12 @@ INSERT OR IGNORE INTO cj_andaseat_launch_refresh_state_v2(singleton,status,basel
  AND v.received=0 AND v.cursor IS NULL AND NOT EXISTS(SELECT 1 FROM cj_andaseat_launch_refresh_products)
  AND (SELECT COUNT(*) FROM cj_refresh_products WHERE advertiser_id='6936377' AND deleted=0)=r.received
  AND (SELECT COUNT(*) FROM cj_refresh_products WHERE advertiser_id='6936377')=r.received;
+-- Read-only to all other catalogs, and append-only evidence for AndaSeat failures.
+CREATE TABLE IF NOT EXISTS cj_andaseat_variant_diagnostics (
+ attempt_at INTEGER NOT NULL,
+ reason TEXT NOT NULL,
+ observed_total INTEGER,
+ received_before INTEGER NOT NULL,
+ evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+ PRIMARY KEY(attempt_at,reason)
+);
