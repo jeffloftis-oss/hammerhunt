@@ -1,3 +1,4 @@
+import {parseVehicle,vehicleTitleMatch} from '../../vehicle-search.js';
 const ADVERTISER = '7455332';
 const SNAPSHOT = 'cj_oedro_launch_20261224';
 const HOSTS = new Set(['www.tkqlhce.com','www.kqzyfj.com','www.jdoqocy.com','www.anrdoezrs.net','www.dpbolvw.net']);
@@ -46,6 +47,7 @@ export async function onRequestGet({request,env}){
   const input=(name,def,max)=>{const raw=params.get(name);if(raw===null)return def;if(!/^\d+$/.test(raw))return NaN;return Math.min(max,Number(raw))};
   const offset=input('offset',0,20000),limit=input('limit',24,48);
   if(!Number.isInteger(offset)||!Number.isInteger(limit)||limit<1||!['','asc','desc','name'].includes(sort))return reply({error:'Invalid catalog request'},400);
+  let vehicle;try{vehicle=parseVehicle(params)}catch{return reply({error:'Invalid vehicle selection'},400)}
   const now=Date.now();
   const where=" WHERE (?='' OR instr(lower(title||' '||coalesce(description,'')||' '||product_id||' OEDRO'),?)>0)";
   // Interleave the first products of common departments, instead of showing
@@ -54,6 +56,12 @@ export async function onRequestGet({request,env}){
   const featured=`fresh_price IS NULL, row_number() OVER (PARTITION BY ${department} ORDER BY product_id), ${department}, product_id`;
   const order=sort==='asc'?'fresh_price IS NULL, coalesce(fresh_sale,fresh_price) ASC, product_id':sort==='desc'?'fresh_price IS NULL, coalesce(fresh_sale,fresh_price) DESC, product_id':sort==='name'?'title COLLATE NOCASE, product_id':featured;
   const bindings=[now-DAY,now,now-DAY,now,q,q];
+  if(vehicle){
+   const result=await env.CATALOG.prepare(SOURCE+' SELECT * FROM display'+where+' ORDER BY '+order).bind(...bindings).all();
+   const candidates=result.results.filter(row=>vehicleTitleMatch(decodeTitle(row.title),vehicle)).map(row=>mapProduct(row,publish)).filter(Boolean);
+   const items=candidates.slice(offset,offset+limit);
+   return reply({items,total:candidates.length,priced:candidates.filter(p=>p.price!==null).length,offset,nextOffset:offset+items.length,hasMore:offset+items.length<candidates.length,loadedAt:now,catalogUpdatedAt:candidates.reduce((n,p)=>Math.max(n,p.catalogUpdatedAt||0),0)||null,shoppingEnabled:publish,vehicle,fitment:'title_candidates_only'});
+  }
   const [count,page]=await env.CATALOG.batch([
    env.CATALOG.prepare(SOURCE+' SELECT count(*) total, sum(CASE WHEN fresh_price IS NOT NULL THEN 1 ELSE 0 END) priced, max(updated_at) updated FROM display'+where).bind(...bindings),
    env.CATALOG.prepare(SOURCE+' SELECT * FROM display'+where+' ORDER BY '+order+' LIMIT ? OFFSET ?').bind(...bindings,limit,offset)
